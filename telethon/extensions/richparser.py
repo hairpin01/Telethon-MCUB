@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import math
 import re
 from dataclasses import dataclass, field
 from html import escape, unescape
@@ -86,6 +87,14 @@ def _it(items: "List[Inline]") -> dict:
     if len(items) == 1:
         return items[0].to_tl()
     return {"_": "RichTextConcat", "texts": [i.to_tl() for i in items]}
+
+def _rich_inline_html(value: Union[str, List[Inline]]) -> str:
+    return escape(value) if isinstance(value, str) else _ih(value)
+
+
+def _rich_inline_tl(value: Union[str, List[Inline]]) -> Union[str, dict]:
+    return value if isinstance(value, str) else _it(value)
+
 
 _BUTTON_STYLES = frozenset({"primary", "danger", "success", "link"})
 _BUTTON_ATTR_ORDER: Dict[str, tuple] = {
@@ -423,7 +432,10 @@ def _bounded_int(value: object, minimum: int, maximum: int) -> Optional[int]:
 
 def _safe_href(value: object) -> Optional[str]:
     href = str(value or "")
-    scheme = urlsplit(href).scheme.lower()
+    try:
+        scheme = urlsplit(href).scheme.lower()
+    except ValueError:
+        return None
     return href if not scheme or scheme in {"http", "https", "tg", "mailto", "tel"} else None
 
 @dataclass
@@ -624,7 +636,7 @@ class BlockQuotationBlocks:
         if self.author:
             inner += f"<cite>{_ih(self.author)}</cite>"
         exp = ' expandable="true"' if self.expandable else ""
-        return f"<blockquote{exp}>{inner}</blockquote>"
+        return f"<blockquote{exp} data-blocks>{inner}</blockquote>"
 
     def to_tl(self) -> dict:
         d: dict = {
@@ -674,7 +686,7 @@ class BlockCollage:
     caption: Optional[Caption] = None
 
     def to_html(self) -> str:
-        inner = "".join(i.to_img_html() for i in self.items)
+        inner = "".join(i.to_img_html() if isinstance(i, MediaItem) else i.to_html() for i in self.items)
         if self.caption:
             inner += self.caption.to_html()
         return f"<tg-collage>{inner}</tg-collage>"
@@ -682,6 +694,7 @@ class BlockCollage:
     def to_tl(self) -> dict:
         d: dict = {"_": "InputRichBlockCollage",
                    "items": [{"src": i.src, **({"spoiler": True} if i.spoiler else {})}
+                              if isinstance(i, MediaItem) else i.to_tl()
                               for i in self.items]}
         if self.caption:
             d["caption"] = self.caption.to_tl()
@@ -695,7 +708,7 @@ class BlockSlideshow:
     caption: Optional[Caption] = None
 
     def to_html(self) -> str:
-        inner = "".join(i.to_img_html() for i in self.items)
+        inner = "".join(i.to_img_html() if isinstance(i, MediaItem) else i.to_html() for i in self.items)
         if self.caption:
             inner += self.caption.to_html()
         return f"<tg-slideshow>{inner}</tg-slideshow>"
@@ -703,6 +716,7 @@ class BlockSlideshow:
     def to_tl(self) -> dict:
         d: dict = {"_": "InputRichBlockSlideshow",
                    "items": [{"src": i.src, **({"spoiler": True} if i.spoiler else {})}
+                              if isinstance(i, MediaItem) else i.to_tl()
                               for i in self.items]}
         if self.caption:
             d["caption"] = self.caption.to_tl()
@@ -760,7 +774,7 @@ class TableRow:
 class BlockTable:
     """<table> → InputRichBlockTable"""
     rows: List[TableRow] = field(default_factory=list)
-    title: Optional[str] = None
+    title: Optional[Union[str, List[Inline]]] = None
     bordered: Optional[bool] = None
     striped: Optional[bool] = None
     compact: Optional[bool] = None
@@ -775,7 +789,7 @@ class BlockTable:
             a += " compact"
         inner = ""
         if self.title:
-            inner += f"<caption>{escape(self.title)}</caption>"
+            inner += f"<caption>{_rich_inline_html(self.title)}</caption>"
         inner += "".join(r.to_html() for r in self.rows)
         return f"<table{a}>{inner}</table>"
 
@@ -783,7 +797,7 @@ class BlockTable:
         d: dict = {"_": "InputRichBlockTable",
                    "rows": [r.to_tl() for r in self.rows]}
         if self.title:
-            d["title"] = self.title
+            d["title"] = _rich_inline_tl(self.title)
         if self.bordered is not None:
             d["bordered"] = self.bordered
         if self.striped is not None:
@@ -796,18 +810,18 @@ class BlockTable:
 @dataclass
 class BlockDetails:
     """<details> → InputRichBlockDetails"""
-    title: str
+    title: Union[str, List[Inline]]
     blocks: List[Any] = field(default_factory=list)
     open: Optional[bool] = None
 
     def to_html(self) -> str:
         open_a = " open" if self.open else ""
         return (f"<details{open_a}>"
-                f"<summary>{escape(self.title)}</summary>"
+                f"<summary>{_rich_inline_html(self.title)}</summary>"
                 f"{''.join(block.to_html() for block in self.blocks)}</details>")
 
     def to_tl(self) -> dict:
-        d: dict = {"_": "InputRichBlockDetails", "title": self.title,
+        d: dict = {"_": "InputRichBlockDetails", "title": _rich_inline_tl(self.title),
                    "blocks": [block.to_tl() for block in self.blocks]}
         if self.open is not None:
             d["open"] = self.open
@@ -822,16 +836,30 @@ class BlockMap:
     zoom: Optional[int] = None
     caption: Optional[Caption] = None
 
+    width: Optional[int] = None
+    height: Optional[int] = None
+    accuracy_radius: Optional[int] = None
+    access_hash: Optional[int] = None
+
     def to_html(self) -> str:
         a = f' lat="{self.lat}" long="{self.long}"'
         if self.zoom is not None:
             a += f' zoom="{self.zoom}"'
+        for attr, value in (("width", self.width), ("height", self.height),
+                            ("accuracy-radius", self.accuracy_radius),
+                            ("access-hash", self.access_hash)):
+            if value is not None:
+                a += f' {attr}="{value}"'
         if self.caption:
             return f"<figure><tg-map{a}/>{self.caption.to_html()}</figure>"
         return f"<tg-map{a}/>"
 
     def to_tl(self) -> dict:
         d: dict = {"_": "InputRichBlockMap", "lat": self.lat, "long": self.long}
+        for key in ("width", "height", "accuracy_radius", "access_hash"):
+            value = getattr(self, key)
+            if value is not None:
+                d[key] = value
         if self.zoom is not None:
             d["zoom"] = self.zoom
         if self.caption:
@@ -845,11 +873,15 @@ class BlockPhoto:
     src: str
     caption: Optional[Caption] = None
     spoiler: Optional[bool] = None
+    url: Optional[str] = None
+    webpage_id: Optional[int] = None
 
     def to_html(self) -> str:
         a = f' src="{escape(self.src, quote=True)}"'
         if self.spoiler:
             a += " tg-spoiler"
+        if self.url is not None and self.webpage_id is not None:
+            a += f" data-url=\"{escape(self.url, quote=True)}\" data-webpage-id=\"{self.webpage_id}\""
         if self.caption:
             return f"<figure><img{a}/>{self.caption.to_html()}</figure>"
         return f"<img{a}/>"
@@ -860,6 +892,8 @@ class BlockPhoto:
             d["caption"] = self.caption.to_tl()
         if self.spoiler:
             d["spoiler"] = True
+        if self.url is not None and self.webpage_id is not None:
+            d.update(url=self.url, webpage_id=self.webpage_id)
         return d
 
 
@@ -869,11 +903,17 @@ class BlockVideo:
     src: str
     caption: Optional[Caption] = None
     spoiler: Optional[bool] = None
+    autoplay: Optional[bool] = None
+    loop: Optional[bool] = None
 
     def to_html(self) -> str:
         a = f' src="{escape(self.src, quote=True)}"'
         if self.spoiler:
             a += " tg-spoiler"
+        if self.autoplay:
+            a += " autoplay"
+        if self.loop:
+            a += " loop"
         if self.caption:
             return f"<figure><video{a}></video>{self.caption.to_html()}</figure>"
         return f"<video{a}></video>"
@@ -884,6 +924,10 @@ class BlockVideo:
             d["caption"] = self.caption.to_tl()
         if self.spoiler:
             d["spoiler"] = True
+        if self.autoplay:
+            d["autoplay"] = True
+        if self.loop:
+            d["loop"] = True
         return d
 
 
@@ -901,6 +945,22 @@ class BlockAudio:
 
     def to_tl(self) -> dict:
         d: dict = {"_": "InputRichBlockAudio", "src": self.src}
+        if self.caption:
+            d["caption"] = self.caption.to_tl()
+        return d
+
+
+@dataclass
+class BlockDocument:
+    src: str
+    caption: Optional[Caption] = None
+
+    def to_html(self) -> str:
+        media = f"<tg-document src=\"{escape(self.src, quote=True)}\"/>"
+        return f"<figure>{media}{self.caption.to_html()}</figure>" if self.caption else media
+
+    def to_tl(self) -> dict:
+        d = {"_": "InputRichBlockDocument", "src": self.src}
         if self.caption:
             d["caption"] = self.caption.to_tl()
         return d
@@ -945,13 +1005,13 @@ class BlockVoiceNote:
 @dataclass
 class BlockThinking:
     """<tg-thinking> → InputRichBlockThinking"""
-    content: str
+    content: Union[str, List[Inline]]
 
     def to_html(self) -> str:
-        return f"<tg-thinking>{escape(self.content)}</tg-thinking>"
+        return f"<tg-thinking>{_rich_inline_html(self.content)}</tg-thinking>"
 
     def to_tl(self) -> dict:
-        return {"_": "InputRichBlockThinking", "text": self.content}
+        return {"_": "InputRichBlockThinking", "text": _rich_inline_tl(self.content)}
 
 
 def _button_attr_names(button_type: str) -> set[str]:
@@ -1005,7 +1065,7 @@ Block = Union[
     BlockDivider, BlockMath, BlockAnchor, BlockList, BlockQuotation,
     BlockQuotationBlocks, BlockPullQuotation, BlockCollage, BlockSlideshow, BlockTable,
     BlockDetails, BlockMap, BlockPhoto, BlockVideo, BlockAudio,
-    BlockAnimation, BlockVoiceNote, BlockThinking, BlockButtonRow,
+    BlockAnimation, BlockVoiceNote, BlockThinking, BlockButtonRow, BlockDocument,
 ]
 
 # Tags that open a block context and accept inline content.
@@ -1031,7 +1091,7 @@ _INLINE_WRAP: Dict[str, Any] = {
 }
 
 _VOID_TAGS = frozenset({"hr", "br", "img", "tg-map", "tg-animation", "tg-voice",
-                         "input"})
+                         "tg-document", "input"})
 
 _STRUCTURAL_KINDS = frozenset({
     "list", "table", "tr", "button_row", "figure", "collage", "slideshow",
@@ -1120,12 +1180,24 @@ class RichHTMLParser(HTMLParser):
             self._flush_parent_inline(top)
             top.extra.setdefault("blocks", []).append(block)
             return
+        if top and top.kind == "paragraph" and len(self._stack) > 1:
+            parent = self._stack[-2]
+            if parent.kind in ("details", "li"):
+                self._lstrip_items(top.items)
+                self._rstrip_items(top.items)
+                if top.items:
+                    self._emit_to_container(parent, BlockParagraph(top.items))
+                    top.items = []
+                top.extra["split"] = True
+                self._emit_to_container(parent, block)
+                return
         if top and top.kind == "li":
             self._flush_parent_inline(top)
             top.extra.setdefault("blocks", []).append(block)
             return
         if top and top.kind == "blockquote" and (
-            top.extra.get("blocks") or not isinstance(block, BlockParagraph)
+            top.extra.get("force_blocks") or top.extra.get("blocks")
+            or not isinstance(block, BlockParagraph)
         ):
             # A blockquote holds RichText until it receives a non-paragraph
             # child block (e.g. a nested <blockquote>); from then on it is
@@ -1145,8 +1217,8 @@ class RichHTMLParser(HTMLParser):
                         top.items.append(item)
                 return
         if top and top.kind in ("collage", "slideshow"):
-            # Collage/slideshow media items are added via _handle_media_void.
-            pass
+            top.extra["items"].append(block)
+            return
         if top and top.kind == "paragraph":
             # Block hoisted out of an open <p>: the source newlines around
             # the block tag are layout whitespace, not content.
@@ -1188,29 +1260,25 @@ class RichHTMLParser(HTMLParser):
             frame.extra.setdefault("blocks", []).append(BlockParagraph(frame.items))
             frame.items = []
 
+    def _emit_to_container(self, frame: _Frame, block: Block) -> None:
+        self._flush_parent_inline(frame)
+        frame.extra.setdefault("blocks", []).append(block)
+
     def _flush_figure(self, frame: _Frame) -> Optional[Block]:
         """Build a media block from a <figure> frame."""
-        media_tag = frame.extra.get("media_tag")
-        src = frame.extra.get("src", "")
-        spoiler = frame.extra.get("spoiler")
+        media = frame.extra.get("media")
         cap_items = frame.extra.get("cap_items", [])
         cap_credit = frame.extra.get("cap_credit")
-        caption = Caption(cap_items, cap_credit) if cap_items else None
+        if media is not None and (cap_items or cap_credit):
+            media.caption = Caption(cap_items, cap_credit)
+        return media
 
-        if media_tag == "img":
-            return BlockPhoto(src, caption, spoiler)
-        if media_tag == "video":
-            return BlockVideo(src, caption, spoiler)
-        if media_tag == "audio":
-            return BlockAudio(src, caption)
-        if media_tag == "tg-animation":
-            return BlockAnimation(src, caption, spoiler)
-        if media_tag == "tg-map":
-            lat = frame.extra.get("lat", 0.0)
-            long = frame.extra.get("long", 0.0)
-            zoom = frame.extra.get("zoom")
-            return BlockMap(lat, long, zoom, caption)
-        return None
+    def _emit_media(self, block: Block) -> None:
+        top = self._top()
+        if top and top.kind == "figure":
+            top.extra["media"] = block
+        else:
+            self._emit(block)
 
 
     def _start_implicit(self) -> None:
@@ -1228,8 +1296,9 @@ class RichHTMLParser(HTMLParser):
         tag = tag.lower()
         ad = _attrs_d(attrs)
 
+        is_anchor = tag == "a" and not ad.get("href") and ad.get("name")
         if not self._stack or self._stack[0].extra.get("implicit"):
-            if tag in _TOP_INLINE_TAGS:
+            if tag in _TOP_INLINE_TAGS and not is_anchor:
                 self._start_implicit()
             elif tag != "br":
                 self._end_implicit()
@@ -1238,16 +1307,16 @@ class RichHTMLParser(HTMLParser):
             self._emit(BlockDivider())
             return
 
-        if tag == "img":
-            self._handle_media_void("img", ad)
+        if tag in ("img", "tg-animation", "tg-document"):
+            self._handle_media(tag, ad)
+            return
+
+        if tag in ("video", "audio"):
+            self._push(_Frame("media", tag, ad))
             return
 
         if tag == "tg-map":
             self._handle_tg_map(ad)
-            return
-
-        if tag == "tg-animation":
-            self._handle_media_void("tg-animation", ad)
             return
 
         if tag == "tg-voice":
@@ -1276,6 +1345,7 @@ class RichHTMLParser(HTMLParser):
             if tag == "blockquote":
                 exp_raw = ad.get("expandable")
                 extra["expandable"] = _truthy(exp_raw) if exp_raw is not None else None
+                extra["force_blocks"] = "data-blocks" in ad
             self._push(_Frame(kind, tag, ad, extra))
             return
 
@@ -1319,15 +1389,12 @@ class RichHTMLParser(HTMLParser):
             return
 
         if tag == "figure":
-            self._push(_Frame("figure", "figure", ad, {
-                "media_tag": None, "src": "", "spoiler": None,
-                "cap_items": [], "cap_credit": None,
-            }))
+            self._push(_Frame("figure", tag, ad))
             return
 
         if tag == "figcaption":
             top = self._top()
-            if top and top.kind == "figure":
+            if top and top.kind in ("figure", "collage", "slideshow"):
                 self._push(_Frame("figcaption", "figcaption", ad))
             return
 
@@ -1623,10 +1690,11 @@ class RichHTMLParser(HTMLParser):
                 target.items.append(TextMathInline(text))
             return
 
-        if kind in ("paragraph",):
+        if kind == "paragraph":
             self._lstrip_items(frame.items)
             self._rstrip_items(frame.items)
-            self._emit(BlockParagraph(frame.items))
+            if frame.items or not (frame.extra.get("split") or frame.extra.get("implicit")):
+                self._emit(BlockParagraph(frame.items))
             return
 
         if kind in ("h1", "h2", "h3", "h4", "h5", "h6"):
@@ -1641,9 +1709,9 @@ class RichHTMLParser(HTMLParser):
         if kind == "blockquote":
             exp = frame.extra.get("expandable")
             author = frame.extra.get("author_items")
-            if frame.extra.get("blocks"):
+            if frame.extra.get("force_blocks") or frame.extra.get("blocks"):
                 self._flush_quote_inline(frame)
-                self._emit(BlockQuotationBlocks(frame.extra["blocks"], author, exp))
+                self._emit(BlockQuotationBlocks(frame.extra.get("blocks", []), author, exp))
             else:
                 self._emit(BlockQuotation(frame.items, author, exp))
             return
@@ -1677,8 +1745,7 @@ class RichHTMLParser(HTMLParser):
             return
 
         if kind == "thinking":
-            text = _inline_plain(frame.items)
-            self._emit(BlockThinking(text))
+            self._emit(BlockThinking(frame.items))
             return
 
         if kind == "anchor_block":
@@ -1687,10 +1754,9 @@ class RichHTMLParser(HTMLParser):
             return
 
         if kind == "summary":
-            title_text = _inline_plain(frame.items)
             parent = self._top()
             if parent and parent.kind == "details":
-                parent.extra["title"] = title_text
+                parent.extra["title"] = frame.items
             return
 
         if kind == "details":
@@ -1719,11 +1785,14 @@ class RichHTMLParser(HTMLParser):
                 self._emit(block)
             return
 
+        if kind == "media":
+            self._handle_media(frame.tag, frame.attrs)
+            return
+
         if kind == "table_caption":
-            title_text = _inline_plain(frame.items)
             parent = self._top()
             if parent and parent.kind == "table":
-                parent.extra["title"] = title_text
+                parent.extra["title"] = frame.items
             return
 
         if kind in ("td", "th"):
@@ -1786,7 +1855,7 @@ class RichHTMLParser(HTMLParser):
         if kind in ("collage", "slideshow"):
             cap_items = frame.extra.get("cap_items", [])
             cap_credit = frame.extra.get("cap_credit")
-            caption = Caption(cap_items, cap_credit) if cap_items else None
+            caption = Caption(cap_items, cap_credit) if cap_items or cap_credit else None
             items = frame.extra.get("items", [])
             if kind == "collage":
                 self._emit(BlockCollage(items, caption))
@@ -1794,44 +1863,40 @@ class RichHTMLParser(HTMLParser):
                 self._emit(BlockSlideshow(items, caption))
             return
 
-    def _handle_media_void(self, tag: str, ad: dict) -> None:
-        """Handle media tags: img, tg-animation, etc."""
-        src = ad.get("src", "")
-        spoiler = _truthy(ad.get("tg-spoiler")) or ("tg-spoiler" in ad)
-
-        top = self._top()
-
-        if top and top.kind == "figure":
-            top.extra["media_tag"] = tag
-            top.extra["src"] = src
-            top.extra["spoiler"] = spoiler or None
+    def _handle_media(self, tag: str, ad: dict) -> None:
+        src = _safe_href(ad.get("src"))
+        if not src:
             return
-
-        if top and top.kind in ("collage", "slideshow"):
-            top.extra["items"].append(MediaItem(src, spoiler or None))
-            return
-
-        # Standalone media.
+        spoiler = "tg-spoiler" in ad or None
         if tag == "img":
-            self._emit(BlockPhoto(src, None, spoiler or None))
+            media = BlockPhoto(
+                src, spoiler=spoiler, url=_safe_href(ad["data-url"]) if "data-url" in ad else None,
+                webpage_id=_bounded_int(ad.get("data-webpage-id"), _INT64_MIN, _INT64_MAX),
+            )
+        elif tag == "video":
+            media = BlockVideo(src, spoiler=spoiler, autoplay="autoplay" in ad, loop="loop" in ad)
+        elif tag == "audio":
+            media = BlockAudio(src)
+        elif tag == "tg-document":
+            media = BlockDocument(src)
         elif tag == "tg-animation":
-            self._emit(BlockAnimation(src, None, spoiler or None))
+            media = BlockAnimation(src, spoiler=spoiler)
+        else:
+            return
+        self._emit_media(media)
 
     def _handle_tg_map(self, ad: dict) -> None:
-        top = self._top()
-        lat = _float_attr(ad.get("lat")) or 0.0
-        long_ = _float_attr(ad.get("long")) or 0.0
-        zoom = _int_attr(ad.get("zoom"))
-
-        if top and top.kind == "figure":
-            top.extra["media_tag"] = "tg-map"
-            top.extra["src"] = ""
-            top.extra["lat"] = lat
-            top.extra["long"] = long_
-            top.extra["zoom"] = zoom
+        lat = _float_attr(ad.get("lat"))
+        long = _float_attr(ad.get("long"))
+        if lat is None or long is None or not (-90 <= lat <= 90 and -180 <= long <= 180):
             return
-
-        self._emit(BlockMap(lat, long_, zoom))
+        self._emit_media(BlockMap(
+            lat, long, _bounded_int(ad.get("zoom"), 0, _INT32_MAX),
+            width=_bounded_int(ad.get("width"), 0, _INT32_MAX),
+            height=_bounded_int(ad.get("height"), 0, _INT32_MAX),
+            accuracy_radius=_bounded_int(ad.get("accuracy-radius"), 0, _INT32_MAX),
+            access_hash=_bounded_int(ad.get("access-hash"), _INT64_MIN, _INT64_MAX),
+        ))
 
     def handle_data(self, data: str) -> None:  # type: ignore[override]
         target = self._inline_target()
@@ -2092,6 +2157,14 @@ def _tl_button(value: dict):
     )
 
 
+def _media_id(src: str, *schemes: str) -> Optional[int]:
+    for scheme in schemes:
+        prefix = f"tg://{scheme}?id="
+        if src.startswith(prefix):
+            return _bounded_int(src[len(prefix):], _INT64_MIN, _INT64_MAX)
+    return None
+
+
 def _tl_block(value: Any):
     if not isinstance(value, dict):
         return value
@@ -2167,7 +2240,43 @@ def _tl_block(value: Any):
     if kind == "InputRichBlockThinking":
         return types.PageBlockThinking(_tl_text(value.get("text")))
 
-    # Media source references need file mapping to concrete Telegram media ids.
+    if kind == "InputRichBlockMap":
+        lat, long = value["lat"], value["long"]
+        radius = value.get("accuracy_radius")
+        if "access_hash" in value:
+            geo = types.GeoPoint(long, lat, value["access_hash"], accuracy_radius=radius)
+            block_type = types.PageBlockMap
+        else:
+            geo = types.InputGeoPoint(lat, long, accuracy_radius=radius)
+            block_type = types.InputPageBlockMap
+        return block_type(geo, value.get("zoom", 15), value.get("width", 0),
+                          value.get("height", 0), _tl_caption(value.get("caption")))
+
+    media_types = {
+        "InputRichBlockPhoto": (types.PageBlockPhoto, ("photo",)),
+        "InputRichBlockVideo": (types.PageBlockVideo, ("video", "document")),
+        "InputRichBlockAudio": (types.PageBlockAudio, ("audio", "document")),
+        "InputRichBlockDocument": (types.PageBlockDocument, ("document",)),
+    }
+    if kind in media_types:
+        block_type, schemes = media_types[kind]
+        media_id = _media_id(value.get("src", ""), *schemes)
+        if media_id is not None:
+            fields = ()
+            if kind == "InputRichBlockPhoto":
+                fields = ("spoiler", "url", "webpage_id")
+            elif kind == "InputRichBlockVideo":
+                fields = ("spoiler", "autoplay", "loop")
+            return block_type(media_id, _tl_caption(value.get("caption")),
+                              **{field: value[field] for field in fields if field in value})
+    if kind in ("InputRichBlockCollage", "InputRichBlockSlideshow"):
+        block_type = types.PageBlockCollage if kind == "InputRichBlockCollage" else types.PageBlockSlideshow
+        return block_type([
+            _tl_block(item if "_" in item else {"_": "InputRichBlockPhoto", **item})
+            for item in value.get("items", [])
+        ], _tl_caption(value.get("caption")))
+
+    # External URLs and string aliases need an upload or a server-side file mapping.
     return types.PageBlockUnsupported()
 
 
@@ -2200,7 +2309,9 @@ def _validate_rich_blocks(blocks: list[Block]) -> None:
                 raise ValueError("tg-button-row must contain 1 to 8 buttons")
 
         children = []
-        if isinstance(block, BlockDetails) or name == "PageBlockDetails":
+        if isinstance(block, (BlockDetails, BlockQuotationBlocks)) or name in {
+            "PageBlockDetails", "PageBlockBlockquoteBlocks",
+        }:
             children.extend(getattr(block, "blocks", ()) or ())
         elif isinstance(block, BlockList) or name in {"PageBlockList", "PageBlockOrderedList"}:
             for item in getattr(block, "items", ()) or ():
@@ -2440,23 +2551,41 @@ def _render_labeled_block(label: str, caption: object = None) -> str:
     return _para(rendered)
 
 
-def _render_media_block(block: object, label: str, id_attr: str = None, scheme: str = None) -> str:
-    rendered_label = label
-    url = getattr(block, "url", None)
-    if not url and id_attr and scheme:
-        media_id = getattr(block, id_attr, None)
-        if media_id is not None:
-            url = "tg://{}?id={}".format(scheme, media_id)
+def _render_figcaption(caption: object) -> str:
+    text = _render_text_node(getattr(caption, "text", None))
+    credit = _render_text_node(getattr(caption, "credit", None))
+    if credit:
+        text += f"<cite>{credit}</cite>"
+    return f"<figcaption>{text}</figcaption>" if text else ""
 
-    if url:
-        rendered_label = _render_block_link(label, url)
-    else:
-        rendered_label = _escape_html(label)
 
-    if getattr(block, "spoiler", False):
-        rendered_label = "<tg-spoiler>{}</tg-spoiler>".format(rendered_label)
+def _render_media_tag(block, media_type, id_attr, scheme):
+    media_id = getattr(block, id_attr)
+    media = media_type(f"tg://{scheme}?id={media_id}")
+    if isinstance(media, (BlockPhoto, BlockVideo)):
+        media.spoiler = block.spoiler
+    if isinstance(media, BlockPhoto):
+        media.url = _safe_href(block.url) if block.url is not None else None
+        media.webpage_id = block.webpage_id
+    if isinstance(media, BlockVideo):
+        media.autoplay, media.loop = block.autoplay, block.loop
+    caption = _render_figcaption(block.caption)
+    body = media.to_html()
+    return f"<figure>{body}{caption}</figure>" if caption else body
 
-    return _render_labeled_block(rendered_label, getattr(block, "caption", None))
+
+def _render_map(block: object) -> str:
+    geo = block.geo
+    lat, long = getattr(geo, "lat", None), getattr(geo, "long", None)
+    if lat is None or long is None or not (math.isfinite(lat) and math.isfinite(long)):
+        return _render_labeled_block("[map]", block.caption)
+    media = BlockMap(
+        lat, long, block.zoom, width=block.w, height=block.h,
+        accuracy_radius=getattr(geo, "accuracy_radius", None),
+        access_hash=getattr(geo, "access_hash", None),
+    ).to_html()
+    caption = _render_figcaption(block.caption)
+    return f"<figure>{media}{caption}</figure>" if caption else media
 
 
 def _render_block_link(label: str, url: object) -> str:
@@ -2472,7 +2601,7 @@ def _render_table(block: object) -> str:
         for name in ("bordered", "striped", "compact"):
             if getattr(block, name, False):
                 attrs += " " + name
-        title = _escape_html(_render_text_content(getattr(block, "title", None)))
+        title = _render_text_node(getattr(block, "title", None))
         rows = []
         for row in getattr(block, "rows", None) or ():
             cells = []
@@ -2712,26 +2841,22 @@ def _render_block(block: object) -> str:
             attrs = ' expandable="true"' if tag == "blockquote" and getattr(block, "collapsed", False) else ""
             return f"<{tag}{attrs}>{content}{cite}</{tag}>"
         if block_type == "PageBlockBlockquoteBlocks":
-            # blockquote holds inline content only: paragraphs are joined by "\n".
-            parts = []
-            for child in getattr(block, "blocks", None) or ():
-                if child.__class__.__name__ == "PageBlockParagraph":
-                    parts.append(_render_text_node(getattr(child, "text", None)))
-                else:
-                    parts.append(_render_block(child))
-            content = "\n".join(part for part in parts if part)
+            content = _render_blocks(getattr(block, "blocks", None))
             author = _render_text_node(getattr(block, "caption", None))
             cite = f"<cite>{author}</cite>" if author else ""
-            return "<blockquote>{}{}</blockquote>".format(content, cite) if content else ""
+            return f"<blockquote data-blocks>{content}{cite}</blockquote>"
         if block_type == "PageBlockDetails":
-            title = _escape_html(_render_text_content(getattr(block, "title", None)))
+            title = _render_text_node(getattr(block, "title", None))
             content = _render_blocks(getattr(block, "blocks", None))
             open_attr = " open" if getattr(block, "open", False) else ""
             return f"<details{open_attr}><summary>{title}</summary>{content}</details>"
         if block_type == "PageBlockCover":
             return _render_block(getattr(block, "cover", None))
         if block_type in {"PageBlockCollage", "PageBlockSlideshow"}:
-            return _render_blocks(getattr(block, "items", None)) or _para("[media]")
+            tag = "tg-collage" if block_type == "PageBlockCollage" else "tg-slideshow"
+            content = _render_blocks(getattr(block, "items", None))
+            caption = _render_figcaption(getattr(block, "caption", None))
+            return f"<{tag}>{content}{caption}</{tag}>"
         if block_type == "PageBlockAnchor":
             return '<a name="{}"></a>'.format(_escape_html(getattr(block, "name", "")))
         if block_type == "PageBlockTable":
@@ -2763,23 +2888,24 @@ def _render_block(block: object) -> str:
             body = _render_blocks(getattr(block, "blocks", None)).strip()
             caption = _render_caption(getattr(block, "caption", None))
             return (_para(header) if header else "") + body + (_para(caption) if caption else "")
-        if block_type in {"PageBlockChannel", "PageBlockMap", "InputPageBlockMap"}:
-            label = "[map]" if block_type in {"PageBlockMap", "InputPageBlockMap"} else "[channel]"
-            return _render_labeled_block(label, getattr(block, "caption", None))
+        if block_type in {"PageBlockMap", "InputPageBlockMap"}:
+            return _render_map(block)
+        if block_type == "PageBlockChannel":
+            return _render_labeled_block("[channel]")
         if block_type == "PageBlockList":
             return _render_list(block)
         if block_type == "PageBlockOrderedList":
             return _render_list(block, ordered=True)
         if block_type == "PageBlockDivider":
             return "<hr/>"
-        media_labels = {
-            "PageBlockPhoto": ("[photo]", "photo_id", "photo"),
-            "PageBlockVideo": ("[video]", "video_id", "video"),
-            "PageBlockAudio": ("[audio]", "audio_id", "audio"),
-            "PageBlockDocument": ("[document]", "document_id", "document"),
+        media_tags = {
+            "PageBlockPhoto": (BlockPhoto, "photo_id", "photo"),
+            "PageBlockVideo": (BlockVideo, "video_id", "video"),
+            "PageBlockAudio": (BlockAudio, "audio_id", "audio"),
+            "PageBlockDocument": (BlockDocument, "document_id", "document"),
         }
-        if block_type in media_labels:
-            return _render_media_block(block, *media_labels[block_type])
+        if block_type in media_tags:
+            return _render_media_tag(block, *media_tags[block_type])
         if block_type == "PageBlockUnsupported":
             return _para("[unsupported]")
     except Exception:
@@ -2791,9 +2917,9 @@ def _render_block(block: object) -> str:
 def rich_message_to_html(rich_message: object) -> str:
     """Convert a RichMessage TL object to canonical Rich HTML.
 
-    The output is a fixed point of the parser: feeding it to
-    ``parse_rich_html`` / ``render_rich_html`` or ``html_to_tl_blocks`` and
-    rendering again gives exactly the same string.
+    Supported blocks can be parsed back with ``html_to_tl_blocks``. Media URLs
+    in this representation reference Telegram IDs rather than upload aliases.
+    Some legacy page blocks render as display-only fallbacks.
     """
     validate_rich_message(rich_message)
     try:

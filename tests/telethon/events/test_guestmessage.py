@@ -387,12 +387,12 @@ async def test_rich_reply_converts_rich_media_into_files():
     photo = types.InputPhoto(id=1, access_hash=2, file_reference=b'')
 
     await event.rich_reply(
-        '<p><a href="tg://photo?id=hero">Hero</a></p>',
+        '<img src="tg://photo?id=hero"/>',
         rich_media={'id': 'hero', 'photo': photo},
     )
 
     _, kwargs = event._client.rich[0]
-    assert kwargs['html'] == '<p><a href="tg://photo?id=hero">Hero</a></p>'
+    assert kwargs['html'] == '<img src="tg://photo?id=hero"/>'
     assert kwargs['files'] == [types.InputRichFilePhoto('hero', photo)]
 
 

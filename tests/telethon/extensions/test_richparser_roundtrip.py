@@ -169,3 +169,80 @@ def test_rich_message_to_html_keeps_inline_buttons():
     assert '<tg-button type="disabled">v1.3.0</tg-button>' in html
     assert '<tg-button type="disabled" style="success">external</tg-button>' in html
     assert '<tg-button type="copy_text" text=".chelp">' in html
+
+
+def test_details_roundtrip_preserves_nested_tl_blocks():
+    empty = tl.TextEmpty()
+    no_caption = tl.PageCaption(empty, empty)
+    details = tl.PageBlockDetails([
+        tl.PageBlockPhoto(10, tl.PageCaption(empty, tl.TextItalic(P("credit"))),
+                          spoiler=True, url="https://example.org/?a=1&b=2", webpage_id=20),
+        tl.PageBlockButtonRow([
+            tl.PageButton(tl.TextBold(P("row")), tl.InlineButtonTypeCallback(b"row")),
+        ], align_right=True),
+        tl.PageBlockDetails([
+            tl.PageBlockVideo(11, no_caption, autoplay=True, loop=True, spoiler=True),
+            tl.PageBlockAudio(12, no_caption),
+            tl.PageBlockDocument(13, tl.PageCaption(P("document"), empty)),
+            tl.PageBlockMap(tl.GeoPoint(12.5, 41.5, 20, accuracy_radius=5),
+                            10, 480, 320, no_caption),
+            tl.PageBlockBlockquoteBlocks([
+                tl.PageBlockParagraph(P("first")), tl.PageBlockParagraph(tl.TextBold(P("second"))),
+            ], P("source")),
+            tl.PageBlockTable(tl.TextItalic(P("Table")), [tl.PageTableRow([
+                tl.PageTableCell(text=P("cell")),
+            ])], compact=True),
+            tl.PageBlockThinking(tl.TextBold(P("thinking"))),
+            tl.PageBlockCollage([tl.PageBlockPhoto(14, no_caption),
+                                 tl.PageBlockVideo(15, no_caption)],
+                                tl.PageCaption(tl.TextBold(P("Gallery")), empty)),
+            tl.PageBlockSlideshow([tl.PageBlockPhoto(16, no_caption)], no_caption),
+        ], P("More")),
+    ], tl.TextConcat([
+        tl.TextBold(P("Commands")), P(" "),
+        button(tl.TextItalic(P("Copy")), tl.InlineButtonTypeCopy(".help"),
+               tl.RichButtonStyle(bg_success=True)),
+    ]), open=True)
+
+    html = richparser.rich_message_to_html(message(details))
+    assert html.startswith(
+        "<details open><summary><b>Commands</b> "
+        "<tg-button type=\"copy_text\" text=\".help\" style=\"success\"><i>Copy</i></tg-button></summary>"
+    )
+    assert "<tg-button-row align=\"right\">" in html
+    assert richparser.render_rich_html(richparser.parse_rich_html(html)) == html
+    rebuilt = richparser.html_to_input_rich_message(html)
+    assert [bytes(block) for block in rebuilt.blocks] == [bytes(details)]
+    assert richparser.rich_message_to_html(rebuilt) == html
+    assert bytes(rebuilt)
+
+
+def test_malformed_details_keeps_blocks_and_inline_runs_in_order():
+    block, = richparser.html_to_tl_blocks(
+        "<details><summary><tg-pill><b>S</b></tg-pill></summary>"
+        "<p>before<img src=\"tg://photo?id=10\">after</p>"
+        "<tg-button-row align=\"center\"><tg-button type=\"disabled\">row"
+    )
+    assert isinstance(block.title, tl.TextButton)
+    assert isinstance(block.title.text, tl.TextBold)
+    before, photo, after, row = block.blocks
+    assert before.text.text == "before"
+    assert photo.photo_id == 10
+    assert after.text.text == "after"
+    assert row.align_center is True
+    assert isinstance(row.buttons[0], tl.PageButton)
+
+
+def test_details_ignores_invalid_urls_and_coordinates():
+    block, = richparser.html_to_tl_blocks(
+        "<details><summary><a href=\"http://[\">Title</a></summary>"
+        "<img src=\"javascript:bad\"><tg-map lat=\"nan\" long=\"0\"/>"
+        "<img src=\"tg://photo?id=2\" data-url=\"javascript:bad\" data-webpage-id=\"3\">"
+        "<img src=\"tg://photo?id=9223372036854775808\">"
+        "<img src=\"https://example.org/photo.jpg\"></details>"
+    )
+    photo, oversized, external = block.blocks
+    assert block.title.text == "Title"
+    assert photo.photo_id == 2 and photo.url is None and photo.webpage_id is None
+    assert isinstance(oversized, tl.PageBlockUnsupported)
+    assert isinstance(external, tl.PageBlockUnsupported)

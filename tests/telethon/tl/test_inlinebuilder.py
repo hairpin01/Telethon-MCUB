@@ -87,7 +87,7 @@ async def test_article_rich_media_mapping_builds_rich_files():
 
     result = await InlineBuilder(MockClient()).rich_article(
         "Rich article",
-        '<a href="tg://photo?id=hero">Photo</a>',
+        '<img src="tg://photo?id=hero"/>',
         rich_media={"hero": photo},
     )
 

@@ -107,7 +107,8 @@ def test_richparser_nested_blockquote_roundtrip():
     html_in = "<blockquote>x<blockquote>y</blockquote></blockquote>"
     out = richparser.render_rich_html(richparser.parse_rich_html(html_in))
 
-    assert out.count("<blockquote>") == 2
+    assert out == "<blockquote data-blocks><p>x</p><blockquote>y</blockquote></blockquote>"
+    assert richparser.render_rich_html(richparser.parse_rich_html(out)) == out
 
 
 def test_trailing_malformed_entities():
@@ -392,10 +393,10 @@ def test_rich_message_blocks_and_lists_render_to_html():
 
     assert richparser.rich_message_to_html(rich_message) == (
         '<pre><code class="language-python">x &lt; y</code></pre>'
-        '<b>Title &lt;&amp;&gt;</b>\n'
+        '<p><b>Title &lt;&amp;&gt;</b></p>'
         '<blockquote>quote &lt;b&gt;<cite>ignored</cite></blockquote>'
         '<ul><li>one</li><li><b>two</b></li></ul>'
-        '<hr>'
+        '<hr/>'
     )
 
 
@@ -546,7 +547,7 @@ def test_rich_message_renders_deep_block_formatting():
             ),
             tl_types.PageBlockPhoto(photo_id=1, caption=caption),
             tl_types.PageBlockMap(
-                geo=object(),
+                geo=tl_types.InputGeoPoint(41.5, 12.5),
                 zoom=1,
                 w=10,
                 h=10,
@@ -563,7 +564,7 @@ def test_rich_message_renders_deep_block_formatting():
     assert 'Article &lt;1&gt;' in rendered
 
 
-def test_rich_message_renders_media_links_and_new_block_flags():
+def test_rich_message_renders_media_tags_and_new_block_flags():
     # Received RichMessage blocks carry Telegram's page-block media ids. When
     # sending InputRichMessageHTML, the id in tg://photo?id=... must instead
     # match the string id from InputRichFilePhoto/InputRichFileDocument.
@@ -583,7 +584,7 @@ def test_rich_message_renders_media_links_and_new_block_flags():
                 caption=tl_types.PageCaption(tl_types.TextPlain('Audio'), tl_types.TextEmpty()),
             ),
             tl_types.InputPageBlockMap(
-                geo=object(),
+                geo=tl_types.InputGeoPoint(41.5, 12.5),
                 zoom=1,
                 w=10,
                 h=10,
@@ -596,15 +597,12 @@ def test_rich_message_renders_media_links_and_new_block_flags():
     )
 
     assert richparser.rich_message_to_html(rich_message) == (
-        '<tg-spoiler><a href="tg://photo?id=10">[photo]</a></tg-spoiler>\n'
-        'Photo\n'
-        '<a href="tg://video?id=11">[video]</a>\n'
-        'Video\n'
-        '<a href="tg://audio?id=12">[audio]</a>\n'
-        'Audio\n'
-        '[map]\n'
-        'Input map\n'
-        '[unsupported]'
+        '<figure><img src="tg://photo?id=10" tg-spoiler/><figcaption>Photo</figcaption></figure>'
+        '<figure><video src="tg://video?id=11"></video><figcaption>Video</figcaption></figure>'
+        '<figure><audio src="tg://audio?id=12"></audio><figcaption>Audio</figcaption></figure>'
+        '<figure><tg-map lat="41.5" long="12.5" zoom="1" width="10" height="10"/>'
+        '<figcaption>Input map</figcaption></figure>'
+        '<p>[unsupported]</p>'
     )
 
 
@@ -753,7 +751,8 @@ def test_richparser_preserves_nested_scalar_and_list_content():
     quote, details, outer_list, table = message.blocks
 
     assert quote.text.texts[1].text.text == 'abc'
-    assert details.title.text == 'S'
+    assert isinstance(details.title, tl_types.TextBold)
+    assert details.title.text.text == 'S'
     assert isinstance(outer_list.items[0], tl_types.PageListItemBlocks)
     assert isinstance(outer_list.items[0].blocks[0], tl_types.PageBlockParagraph)
     assert outer_list.items[0].blocks[0].text.text == 'outer'

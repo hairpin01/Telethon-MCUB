@@ -197,14 +197,14 @@ class InlineBuilder:
 
             rich_files (`list`, optional):
                 Optional :tl:`InputRichFile` items referenced by ``rich_text``.
-                The ``id`` in links such as ``tg://photo?id=hero`` must match
+                The ``id`` in a source such as ``<img src="tg://photo?id=hero"/>`` must match
                 the string ``id`` of a corresponding
                 :tl:`InputRichFilePhoto` or :tl:`InputRichFileDocument` item;
                 it is not a list index.
 
             rich_media (`dict` | `list`, optional):
                 Convenience mapping/list converted into ``rich_files``. Keys
-                are ids used by links such as ``tg://media?id=hero``. HTTP(S)
+                are ids used by references such as ``tg://media?id=hero``. HTTP(S)
                 URLs are uploaded via Telegram and ``tg://media`` is rewritten
                 to ``tg://photo``, ``tg://video``, ``tg://audio`` or
                 ``tg://document`` based on the media type.
@@ -240,7 +240,7 @@ class InlineBuilder:
                     # Rich message with an attached rich file.
                     builder.rich_article(
                         title='Rich photo',
-                        rich_text='<a href="tg://photo?id=hero">Photo</a>',
+                        rich_text='<img src="tg://photo?id=hero"/>',
                         rich_files=[types.InputRichFilePhoto('hero', input_photo)],
                     ),
                 ]
