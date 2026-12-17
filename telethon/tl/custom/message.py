@@ -568,6 +568,82 @@ class Message(ChatGetter, SenderGetter, TLObject):
         return self._buttons_count
 
     @property
+    def media(self):
+        """
+        The media of this message. Rich messages keep their files inside
+        ``rich_message``, so for them this wraps the first one (in block order)
+        in :tl:`MessageMediaPhoto` or :tl:`MessageMediaDocument`.
+        """
+        if self._media is None:
+            for item in self._rich_media():
+                if isinstance(item, types.Photo):
+                    return types.MessageMediaPhoto(photo=item)
+                return types.MessageMediaDocument(document=item)
+        return self._media
+
+    @media.setter
+    def media(self, value):
+        self._media = value
+
+    def _rich_media(self):
+        """
+        Every :tl:`Photo` and :tl:`Document` of ``rich_message``, in the order
+        the blocks reference them.
+        """
+        rich = getattr(self, 'rich_message', None)
+        if not rich:
+            return []
+
+        pool = {}
+        for item in (rich.photos or []) + (rich.documents or []):
+            # PhotoEmpty/DocumentEmpty can't be used as files
+            if isinstance(item, (types.Photo, types.Document)):
+                pool[item.id] = item
+
+        result = []
+        stack = [rich.blocks]
+        while stack and pool:
+            node = stack.pop()
+            if isinstance(node, list):
+                stack.extend(reversed(node))
+            elif hasattr(node, 'to_dict'):
+                if type(node).__name__.startswith('PageBlock'):
+                    for name in ('photo_id', 'video_id', 'audio_id', 'document_id'):
+                        item = pool.pop(getattr(node, name, None), None)
+                        if item:
+                            result.append(item)
+                stack.extend(reversed(list(vars(node).values())))
+
+        # Attached but not referenced by any block (custom emoji aren't files)
+        result.extend(
+            item for item in pool.values()
+            if not any(isinstance(a, types.DocumentAttributeCustomEmoji)
+                       for a in getattr(item, 'attributes', ()))
+        )
+        return result
+
+    @property
+    def files(self):
+        """
+        List of `File <telethon.tl.custom.file.File>` for every photo and
+        document in this message. Empty if there are none.
+        """
+        rich = self._rich_media()
+        if rich:
+            return [File(item) for item in rich]
+        return [self.file] if self.file else []
+
+    @property
+    def is_file(self):
+        """`True` if this message has a photo or document."""
+        return self.file is not None
+
+    @property
+    def is_media(self):
+        """`True` if this message has any media."""
+        return self.media is not None
+
+    @property
     def file(self):
         """
         Returns a `File <telethon.tl.custom.file.File>` wrapping the
@@ -580,7 +656,8 @@ class Message(ChatGetter, SenderGetter, TLObject):
         etc., without having to manually inspect the ``document.attributes``.
         """
         if not self._file:
-            media = self.photo or self.document
+            rich = self._rich_media()
+            media = rich[0] if rich else self.photo or self.document
             if media:
                 self._file = File(media)
 
@@ -595,7 +672,10 @@ class Message(ChatGetter, SenderGetter, TLObject):
         action is :tl:`MessageActionChatEditPhoto`, or if the message has
         a web preview with a photo.
         """
-        if isinstance(self.media, types.MessageMediaPhoto):
+        rich = next((x for x in self._rich_media() if isinstance(x, types.Photo)), None)
+        if rich:
+            return rich
+        elif isinstance(self.media, types.MessageMediaPhoto):
             if isinstance(self.media.photo, types.Photo):
                 return self.media.photo
         elif isinstance(self.action, types.MessageActionChatEditPhoto):
@@ -610,7 +690,10 @@ class Message(ChatGetter, SenderGetter, TLObject):
         """
         The :tl:`Document` media in this message, if any.
         """
-        if isinstance(self.media, types.MessageMediaDocument):
+        rich = next((x for x in self._rich_media() if isinstance(x, types.Document)), None)
+        if rich:
+            return rich
+        elif isinstance(self.media, types.MessageMediaDocument):
             if isinstance(self.media.document, types.Document):
                 return self.media.document
         else:

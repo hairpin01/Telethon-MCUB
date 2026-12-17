@@ -1,5 +1,11 @@
 # Telethon-MCUB Changelog
 
+## v1.44.7 (2026-12-17)
+
+- **Files in received rich messages**: `Message.media` of a rich message now wraps the first file of `rich_message` (in block order) in `MessageMediaPhoto` / `MessageMediaDocument`, so `file`, `photo`, `document` and the document-based properties (`audio`, `voice`, `video`, `sticker`, ...) are filled. Added `Message.files` (a `File` for every photo and document), `Message.is_file` and `Message.is_media`. Note that `send_message(chat, message)` with such a message sends the first file through `send_file`, without rich formatting.
+
+- **Button aliases with attached files**: `<tg-pill>` / `<tg-badge>` no longer show up as plain text when rich HTML is sent with `files` / `rich_files`. They are rewritten to `<tg-button type="disabled">` before the HTML goes to the server (`richparser.normalize_button_aliases`); an explicit `type` is kept.
+
 ## v1.44.6 (2026-11-04)
 
 - **Ephemeral message high-level API**: added seven new methods on `TelegramClient` covering the full `ephemeral.*` MTProto namespace:
