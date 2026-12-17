@@ -1,3 +1,4 @@
+import copy
 import inspect
 import itertools
 import typing
@@ -6,7 +7,7 @@ import warnings
 from .. import helpers, utils, errors, hints
 from ..extensions import richparser
 from ..requestiter import RequestIter
-from ..tl import types, functions
+from ..tl import types, functions, TLObject
 from ..tl.tlobject import RESTRICT_IDS
 from .topics import build_topic_reply_to, get_topic_top_message
 
@@ -663,6 +664,51 @@ class MessageMethods:
             and "RICH_MESSAGE_UNSUPPORTED" in str(error)
         )
 
+    async def _copy_input_rich_message(self, message):
+        """Turn the ``rich_message`` of a received message into an input one."""
+        rich = message.rich_message
+        if rich.part:
+            # Only a part of the message was received, fetch all of it
+            result = await self(functions.messages.GetRichMessageRequest(
+                peer=await message.get_input_chat(), id=message.id))
+            rich = result.messages[0].rich_message
+
+        users = {}
+
+        def convert(node):
+            if isinstance(node, list):
+                return [convert(item) for item in node]
+            if not isinstance(node, TLObject):
+                return node
+            if isinstance(node, types.TextMentionName):
+                users[node.user_id] = None
+            node = copy.copy(node)
+            for name, value in list(vars(node).items()):
+                setattr(node, name, convert(value))
+            if isinstance(node, types.PageBlockMap) and isinstance(node.geo, types.GeoPoint):
+                # Maps can only be sent with an input geo point
+                return types.InputPageBlockMap(
+                    types.InputGeoPoint(
+                        lat=node.geo.lat, long=node.geo.long,
+                        accuracy_radius=node.geo.accuracy_radius),
+                    node.zoom, node.w, node.h, node.caption)
+            return node
+
+        blocks = convert(rich.blocks)
+        for user_id in users:
+            try:
+                users[user_id] = utils.get_input_user(await self.get_input_entity(user_id))
+            except (ValueError, TypeError):
+                pass  # unknown user, the mention can't be resolved
+
+        return types.InputRichMessage(
+            blocks,
+            rtl=rich.rtl,
+            photos=[utils.get_input_photo(x) for x in rich.photos] or None,
+            documents=[utils.get_input_document(x) for x in rich.documents] or None,
+            users=[x for x in users.values() if x] or None,
+        )
+
     @staticmethod
     def _build_input_rich_message(
         rich_message=None,
@@ -1154,7 +1200,22 @@ class MessageMethods:
             if silent is None:
                 silent = message.silent
 
-            if message.media and not isinstance(message.media, types.MessageMediaWebPage):
+            if message.rich_message:
+                request = functions.messages.SendMessageRequest(
+                    peer=entity,
+                    message="",
+                    rich_message=await self._copy_input_rich_message(message),
+                    silent=silent,
+                    background=background,
+                    reply_to=build_topic_reply_to(reply_to=reply_to, topic=topic),
+                    reply_markup=markup,
+                    clear_draft=clear_draft,
+                    schedule_date=schedule,
+                    send_as=await self.get_input_entity(send_as) if send_as else None,
+                    effect=message_effect_id,
+                )
+
+            elif message.media and not isinstance(message.media, types.MessageMediaWebPage):
                 return await self.send_file(
                     entity,
                     message.media,
@@ -1174,20 +1235,21 @@ class MessageMethods:
                     message_effect_id=message_effect_id,
                 )
 
-            request = functions.messages.SendMessageRequest(
-                peer=entity,
-                message=message.message or "",
-                silent=silent,
-                background=background,
-                reply_to=build_topic_reply_to(reply_to=reply_to, topic=topic),
-                reply_markup=markup,
-                entities=message.entities,
-                clear_draft=clear_draft,
-                no_webpage=not isinstance(message.media, types.MessageMediaWebPage),
-                schedule_date=schedule,
-                send_as=await self.get_input_entity(send_as) if send_as else None,
-                effect=message_effect_id,
-            )
+            else:
+                request = functions.messages.SendMessageRequest(
+                    peer=entity,
+                    message=message.message or "",
+                    silent=silent,
+                    background=background,
+                    reply_to=build_topic_reply_to(reply_to=reply_to, topic=topic),
+                    reply_markup=markup,
+                    entities=message.entities,
+                    clear_draft=clear_draft,
+                    no_webpage=not isinstance(message.media, types.MessageMediaWebPage),
+                    schedule_date=schedule,
+                    send_as=await self.get_input_entity(send_as) if send_as else None,
+                    effect=message_effect_id,
+                )
             message = message.message
         else:
             if formatting_entities is None:

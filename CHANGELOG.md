@@ -1,5 +1,15 @@
 # Telethon-MCUB Changelog
 
+## v1.44.8 (2026-12-17)
+
+- **`pattern` in rich messages**: `events.NewMessage` and `events.MessageEdited` now match `pattern` against `raw_text`, so commands sent as rich messages are caught.
+
+- **Copying rich messages**: `send_message(chat, message)` now re-sends `rich_message` with its formatting, photos, documents, maps and mentions. A partial one (`part`) is fetched in full first.
+
+- **Rich buttons**: added `Message.rich_buttons` (clickable buttons from button rows and inline) and `Message.click_rich(i=None, *, text=None, filter=None, data=None, password=None, open_url=None)`.
+
+- **Content helpers**: added `Message.links`, `Message.mentions`, `Message.custom_emojis` and `Message.code_blocks` for both plain and rich messages, `Message.tables` and `Message.get_rich_entities(cls=None)` for rich ones, and `Message.download_all(directory)`.
+
 ## v1.44.7 (2026-12-17)
 
 - **Files in received rich messages**: `Message.media` of a rich message now wraps the first file of `rich_message` (in block order) in `MessageMediaPhoto` / `MessageMediaDocument`, so `file`, `photo`, `document` and the document-based properties (`audio`, `voice`, `video`, `sticker`, ...) are filled. Added `Message.files` (a `File` for every photo and document), `Message.is_file` and `Message.is_media`. Note that `send_message(chat, message)` with such a message sends the first file through `send_file`, without rich formatting.

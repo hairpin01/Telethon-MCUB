@@ -179,7 +179,7 @@ class NewMessage(EventBuilder):
                 return
 
         if self.pattern:
-            match = self.pattern(event.message.message or "")
+            match = self.pattern(event.message.raw_text or "")
             if not match:
                 return
             event.pattern_match = match

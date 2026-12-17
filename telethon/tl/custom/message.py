@@ -5,6 +5,7 @@ from .sendergetter import SenderGetter
 from .messagebutton import MessageButton
 from .forward import Forward
 from .file import File
+from .richcontent import RichContentMixin
 from .. import TLObject, types, functions
 from ... import utils, errors
 from ...extensions import html, markdown, richparser
@@ -13,7 +14,7 @@ from ...tl.tlobject import RESTRICT_IDS, DUMMY_MESSAGE_KWARGS
 
 # TODO Figure out a way to have the code generator error on missing fields
 # Maybe parsing the init function alone if that's possible.
-class Message(ChatGetter, SenderGetter, TLObject):
+class Message(RichContentMixin, ChatGetter, SenderGetter, TLObject):
     """
     This custom class aggregates both :tl:`Message` and
     :tl:`MessageService` to ease accessing their members.
