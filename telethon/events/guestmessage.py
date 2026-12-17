@@ -4,6 +4,7 @@ import re
 from html import escape
 
 from .common import EventBuilder, EventCommon, name_inner_event, _into_id_set
+from .. import utils
 from ..tl import types, functions, custom
 from ..extensions import richparser
 
@@ -283,6 +284,79 @@ class GuestMessage(EventBuilder):
             message (messages *posted* by guest bots).
             """
             return self.message.guestchat_via_from
+
+        def _referenced_reply(self):
+            reply_to = self.message.reply_to
+            reply_id = getattr(reply_to, "reply_to_msg_id", None)
+            if reply_id is None:
+                return None
+            return next(
+                (m for m in self.reference_messages if m.id == reply_id), None
+            )
+
+        async def get_reply_message(self):
+            """
+            The message being replied to, or `None`.
+
+            For guest bot queries it is taken from ``reference_messages``,
+            without requests (the bot may not be a member of the chat).
+            """
+            if self.is_query:
+                return self._referenced_reply()
+            return await self.message.get_reply_message()
+
+        @property
+        def reply_text(self):
+            """
+            Raw text of the replied-to message found in
+            ``reference_messages``, or `None`.
+            """
+            reply = self._referenced_reply()
+            return getattr(reply, "raw_text", None)
+
+        @property
+        def reply_file(self):
+            """
+            `File <telethon.tl.custom.file.File>` of the replied-to message
+            found in ``reference_messages``, or `None`.
+            """
+            reply = self._referenced_reply()
+            return getattr(reply, "file", None)
+
+        def get_context(self):
+            """All ``reference_messages``, oldest first."""
+            return sorted(self.reference_messages, key=lambda m: m.id)
+
+        @property
+        def args(self):
+            """
+            The text without the bot's ``@username``: a leading mention, or
+            otherwise the first mention of a ``...bot`` username.
+            """
+            text = self.message.raw_text or ""
+            stripped, count = re.subn(r"^\s*@\w+", "", text)
+            if not count:
+                stripped = re.sub(r"(?i)(?<!\S)@\w*bot\b[ \t]*", "", text, count=1)
+            return stripped.strip()
+
+        async def answer_file(self, file, caption=None, *, title=None, **kwargs):
+            """
+            Replies with a file. Images are sent as photos, anything else as
+            a document (pass ``force_document=True`` to force it).
+            """
+            if not self.is_query:
+                return await self._reply_to_message(
+                    caption or "", file=file, **kwargs
+                )
+
+            if utils.is_image(file) and not kwargs.get("force_document"):
+                kwargs.pop("force_document", None)
+                result = self.builder.photo(file, text=caption or "", **kwargs)
+            else:
+                result = self.builder.document(
+                    file, title or _default_title(caption), text=caption or "", **kwargs
+                )
+            return await self.answer(result)
 
         @property
         def builder(self):

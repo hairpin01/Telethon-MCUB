@@ -118,6 +118,44 @@ class InlineQuery(EventBuilder):
             return self.query.query
 
         @property
+        def command(self):
+            """The first word of the query, or ``''``."""
+            return (self.text.split(maxsplit=1) or [""])[0]
+
+        @property
+        def args(self):
+            """The query without its first word, or ``''``."""
+            parts = self.text.split(maxsplit=1)
+            return parts[1].strip() if len(parts) > 1 else ""
+
+        @property
+        def is_pm(self):
+            """`True` if the query was typed in a private chat."""
+            return isinstance(self.query.peer_type, (
+                types.InlineQueryPeerTypePM,
+                types.InlineQueryPeerTypeBotPM,
+                types.InlineQueryPeerTypeSameBotPM,
+            ))
+
+        @property
+        def is_group(self):
+            """`True` if the query was typed in a group or supergroup."""
+            return isinstance(self.query.peer_type, (
+                types.InlineQueryPeerTypeChat,
+                types.InlineQueryPeerTypeMegagroup,
+            ))
+
+        @property
+        def is_channel(self):
+            """`True` if the query was typed in a broadcast channel."""
+            return isinstance(self.query.peer_type, types.InlineQueryPeerTypeBroadcast)
+
+        @property
+        def is_self_pm(self):
+            """`True` if the query was typed in the chat with this bot."""
+            return isinstance(self.query.peer_type, types.InlineQueryPeerTypeSameBotPM)
+
+        @property
         def offset(self):
             """
             The string the user's client used as an offset for the query.

@@ -1,5 +1,15 @@
 # Telethon-MCUB Changelog
 
+## v1.44.9 (2026-12-17)
+
+- **Guest replies without requests**: `GuestMessage.Event.get_reply_message()` now takes the replied-to message of a query from `reference_messages`. Added `reply_text`, `reply_file` and `get_context()`.
+
+- **Guest shortcuts**: added `args` (text without the bot mention) and `answer_file(file, caption=None, ...)`.
+
+- **Inline query helpers**: added `command`, `args`, `is_pm`, `is_group`, `is_channel` and `is_self_pm` to `InlineQuery.Event`.
+
+- **`events.InlineSend`**: new event for a picked inline result (`UpdateBotInlineSend`), with `id`, `text`, `msg_id`, `edit()` and `edit_rich()`. Needs inline feedback enabled in BotFather; `msg_id` is only present for results with inline buttons.
+
 ## v1.44.8 (2026-12-17)
 
 - **`pattern` in rich messages**: `events.NewMessage` and `events.MessageEdited` now match `pattern` against `raw_text`, so commands sent as rich messages are caught.

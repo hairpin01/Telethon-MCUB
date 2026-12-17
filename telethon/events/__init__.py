@@ -8,6 +8,7 @@ from .newmessage import NewMessage
 from .userupdate import UserUpdate
 from .callbackquery import CallbackQuery
 from .inlinequery import InlineQuery
+from .inlinesend import InlineSend
 from .joinrequest import JoinRequest
 from .botupdate import BotUpdate
 from .guestmessage import GuestMessage
