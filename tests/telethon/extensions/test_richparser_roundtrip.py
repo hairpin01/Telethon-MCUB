@@ -246,3 +246,20 @@ def test_details_ignores_invalid_urls_and_coordinates():
     assert photo.photo_id == 2 and photo.url is None and photo.webpage_id is None
     assert isinstance(oversized, tl.PageBlockUnsupported)
     assert isinstance(external, tl.PageBlockUnsupported)
+
+
+def test_button_aliases_are_rewritten_for_server_side_html():
+    source = (
+        '<tg-document src="tg://document?id=f"/>'
+        '<tg-pill style="success">a</tg-pill><TG-BADGE data-type="x">b</TG-BADGE>'
+        '<tg-pill type="url" url="https://a.b/?q=>">c</tg-pill><tg-pill/>'
+        '<!-- <tg-pill> --><a href="<tg-pill>">d</a>'
+    )
+    assert richparser.normalize_button_aliases(source) == (
+        '<tg-document src="tg://document?id=f"/>'
+        '<tg-button type="disabled" style="success">a</tg-button>'
+        '<tg-button type="disabled" data-type="x">b</tg-button>'
+        '<tg-button type="url" url="https://a.b/?q=>">c</tg-button>'
+        '<tg-button type="disabled"></tg-button>'
+        '<!-- <tg-pill> --><a href="<tg-pill>">d</a>'
+    )

@@ -866,7 +866,7 @@ class InlineBuilder:
                     noautolink=rich_noautolink,
                 )
             return types.InputRichMessageHTML(
-                rich_text,
+                richparser.normalize_button_aliases(rich_text),
                 rtl=rich_rtl,
                 noautolink=rich_noautolink,
                 files=rich_files,

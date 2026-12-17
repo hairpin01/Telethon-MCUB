@@ -683,7 +683,7 @@ class MessageMethods:
                     noautolink=noautolink,
                 )
             return types.InputRichMessageHTML(
-                html=html,
+                html=richparser.normalize_button_aliases(html),
                 rtl=rtl,
                 noautolink=noautolink,
                 files=files,

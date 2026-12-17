@@ -2335,6 +2335,42 @@ def rich_html_to_plain_text(html: str) -> str:
     return " ".join(unescape(_PLAIN_TAG_RE.sub(" ", html or "")).split())
 
 
+# Comments and tags: a tag is matched together with its
+# quoted attributes, so alias-looking text inside them is never rewritten.
+_HTML_TOKEN_RE = re.compile(
+    r"<!--.*?-->"
+    r"|<(?P<close>/?)(?P<tag>[a-zA-Z][^\s/>]*)"
+    r"(?P<attrs>(?:\"[^\"]*\"|'[^']*'|[^'\">])*)>",
+    re.DOTALL,
+)
+_TYPE_ATTR_RE = re.compile(r"""\"[^\"]*\"|'[^']*'|(?<![^\s/])(type)(?![^\s=/])""", re.IGNORECASE)
+
+
+def normalize_button_aliases(html: str) -> str:
+    """Rewrite <tg-pill>/<tg-badge> into <tg-button> for server-side parsing.
+
+    The aliases only exist in this parser. Telegram shows them as plain
+    content when raw HTML is sent as ``InputRichMessageHTML`` (used whenever
+    files are attached). The rest of the source is left untouched.
+    """
+    def replace(match):
+        tag = (match.group("tag") or "").lower()
+        if tag not in _BUTTON_TAGS or tag == "tg-button":
+            return match.group(0)
+        if match.group("close"):
+            return "</tg-button>"
+        attrs = match.group("attrs").rstrip()
+        self_closing = attrs.endswith("/")
+        if self_closing:
+            attrs = attrs[:-1].rstrip()
+        if not any(m.group(1) for m in _TYPE_ATTR_RE.finditer(attrs)):
+            attrs = ' type="disabled"' + attrs
+        end = "></tg-button>" if self_closing else ">"
+        return f"<tg-button{attrs}{end}"
+
+    return _HTML_TOKEN_RE.sub(replace, html)
+
+
 def html_to_input_rich_message(
     html: str,
     *,
