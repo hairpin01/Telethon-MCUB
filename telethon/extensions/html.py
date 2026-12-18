@@ -281,6 +281,7 @@ def parse(html: str) -> Tuple[str, List[TypeMessageEntity]]:
     html = _escape_invalid_tag_syntax(html)
     parser = HTMLToTelegramParser()
     parser.feed(add_surrogate(html))
+    parser.close()
     text = strip_text(parser.text, parser.entities)
     parser.entities.reverse()
     parser.entities.sort(key=lambda entity: entity.offset)

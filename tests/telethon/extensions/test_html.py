@@ -19,6 +19,11 @@ from telethon.tl.types import (
 )
 
 
+def test_trailing_ampersand():
+    assert html.parse('@bot &') == ('@bot &', [])
+    assert html.parse('<b>abc</b> &') == ('abc &', [MessageEntityBold(0, 3)])
+
+
 def test_entity_edges():
     """
     Test that entities at the edges (start and end) don't crash.
