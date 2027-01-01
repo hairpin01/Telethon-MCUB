@@ -2,7 +2,7 @@ import re
 import struct
 
 from .common import EventBuilder, EventCommon, name_inner_event
-from .. import utils
+from .. import errors, utils
 from ..tl import types, functions
 from ..tl.custom.sendergetter import SenderGetter
 
@@ -100,6 +100,13 @@ class CallbackQuery(EventBuilder):
             mid, pid = struct.unpack("<ii", struct.pack("<q", update.msg_id.id))
             peer = types.PeerChannel(-pid) if pid < 0 else types.PeerUser(pid)
             return cls.Event(update, peer, mid)
+        elif isinstance(update, types.UpdateEphemeralBotCallbackQuery):
+            peer = (
+                update.peer
+                or getattr(update.message, "peer_id", None)
+                or types.PeerUser(update.user_id)
+            )
+            return cls.Event(update, peer, update.msg_id)
 
     def filter(self, event):
         # We can't call super().filter(...) because it ignores chat_instance
@@ -196,6 +203,9 @@ class CallbackQuery(EventBuilder):
             if self._message is not None:
                 return self._message
 
+            if self.is_ephemeral:
+                return self.query.message
+
             try:
                 chat = await self.get_input_chat() if self.is_channel else None
                 self._message = await self._client.get_messages(chat, ids=self._message_id)
@@ -218,7 +228,7 @@ class CallbackQuery(EventBuilder):
                     )._as_input_peer()
                 except AttributeError:
                     m = await self.get_message()
-                    if m:
+                    if m and not self.is_ephemeral:
                         self._sender = m._sender
                         self._input_sender = m._input_sender
 
@@ -272,6 +282,112 @@ class CallbackQuery(EventBuilder):
             """
             return isinstance(self.query, types.UpdateInlineBotCallbackQuery)
 
+        @property
+        def is_ephemeral(self):
+            """
+            Whether the clicked button belongs to an ephemeral message.
+            In that case `respond`, `reply`, `edit`, `edit_rich` and `delete`
+            stay ephemeral, visible only to the user who clicked.
+            """
+            return isinstance(self.query, types.UpdateEphemeralBotCallbackQuery)
+
+        async def _ephemeral_peer(self):
+            # The chat of an inline message is derived from its ID and can't
+            # be trusted, so only the query ID is sent for those.
+            if self.via_inline:
+                return None
+            if self.is_ephemeral and not (
+                self.query.peer or getattr(self.query.message, "peer_id", None)
+            ):
+                return None
+            return await self.get_input_chat()
+
+        async def answer_ephemeral(self, message="", **kwargs):
+            """
+            Replies to the click with an ephemeral message, visible only to
+            the user who pressed the button, and then answers the query.
+
+            Bots which are not admins must call this within 15 seconds.
+
+            Args:
+                message (`str`): Text of the message.
+                **kwargs: Forwarded to `client.send_ephemeral_message
+                    <telethon.client.messages.MessageMethods.send_ephemeral_message>`.
+
+            Returns:
+                The sent :tl:`EphemeralMessage` or ``None``.
+            """
+            try:
+                return await self._client.send_ephemeral_message(
+                    await self._ephemeral_peer(),
+                    await self.get_input_sender() or self.sender_id,
+                    message,
+                    query_id=self.query.query_id,
+                    **kwargs,
+                )
+            finally:
+                await self.answer()
+
+        async def rich_answer_ephemeral(
+            self,
+            html=None,
+            *,
+            markdown=None,
+            rich_message=None,
+            rtl=None,
+            noautolink=None,
+            files=None,
+            fallback=True,
+            fallback_text=None,
+            **kwargs,
+        ):
+            """
+            Like `answer_ephemeral`, but with a rich message built from
+            ``html``, ``markdown`` or a ready ``rich_message``. If rich
+            messages are not supported and ``fallback`` is true, a normal
+            ephemeral message is sent instead.
+            """
+            input_rich = self._client._build_input_rich_message(
+                rich_message=rich_message,
+                html=html,
+                markdown=markdown,
+                rtl=rtl,
+                noautolink=noautolink,
+                files=files,
+            )
+            # Not `answer_ephemeral`: the query must be answered only once
+            # the fallback (if any) has been sent.
+            send = self._client.send_ephemeral_message
+            try:
+                peer = await self._ephemeral_peer()
+                receiver = await self.get_input_sender() or self.sender_id
+                try:
+                    return await send(
+                        peer, receiver, query_id=self.query.query_id,
+                        rich_message=input_rich, **kwargs)
+                except errors.BadRequestError as e:
+                    if not fallback or not self._client._rich_message_unsupported(e):
+                        raise
+                    text, mode = self._client._default_rich_fallback(
+                        html, markdown, "", rich_message)
+                    if fallback_text is not None:
+                        text, mode = fallback_text, ()
+                    kwargs.setdefault("parse_mode", mode)
+                    return await send(
+                        peer, receiver, text, query_id=self.query.query_id, **kwargs)
+            finally:
+                await self.answer()
+
+        async def _edit_ephemeral(self, text=None, *, link_preview=None, **kwargs):
+            # Ephemeral edits have no link preview option
+            return await self._client.edit_ephemeral_message(
+                await self._ephemeral_peer(),
+                await self.get_input_sender() or self.sender_id,
+                self.query.msg_id,
+                text,
+                **kwargs,
+            )
+
         async def respond(self, *args, **kwargs):
             """
             Responds to the message (not as a reply). Shorthand for
@@ -282,6 +398,9 @@ class CallbackQuery(EventBuilder):
 
             This method will likely fail if `via_inline` is `True`.
             """
+            if self.is_ephemeral:
+                return await self.answer_ephemeral(*args, **kwargs)
+
             self._client.loop.create_task(self.answer())
             return await self._client.send_message(await self.get_input_chat(), *args, **kwargs)
 
@@ -295,6 +414,10 @@ class CallbackQuery(EventBuilder):
 
             This method will likely fail if `via_inline` is `True`.
             """
+            if self.is_ephemeral:
+                kwargs["reply_to"] = types.InputReplyToEphemeralMessage(self.query.msg_id)
+                return await self.answer_ephemeral(*args, **kwargs)
+
             self._client.loop.create_task(self.answer())
             kwargs["reply_to"] = self.query.msg_id
             return await self._client.send_message(await self.get_input_chat(), *args, **kwargs)
@@ -315,6 +438,10 @@ class CallbackQuery(EventBuilder):
                 `Message.edit <telethon.tl.custom.message.Message.edit>`,
                 since the message object is normally not present.
             """
+            if self.is_ephemeral:
+                self._client.loop.create_task(self.answer())
+                return await self._edit_ephemeral(*args, **kwargs)
+
             self._client.loop.create_task(self.answer())
             if isinstance(
                 self.query.msg_id, (types.InputBotInlineMessageID, types.InputBotInlineMessageID64)
@@ -333,6 +460,19 @@ class CallbackQuery(EventBuilder):
             (:tl:`InputBotInlineMessageID` / :tl:`InputBotInlineMessageID64`),
             not Telethon's derived pseudo chat/message identifiers.
             """
+            if self.is_ephemeral:
+                self._client.loop.create_task(self.answer())
+                build = {
+                    k: kwargs.pop(k)
+                    for k in ("rich_message", "markdown", "rtl", "noautolink", "files")
+                    if k in kwargs
+                }
+                kwargs.pop("fallback", None)
+                return await self._edit_ephemeral(
+                    rich_message=self._client._build_input_rich_message(html=html, **build),
+                    **kwargs,
+                )
+
             self._client.loop.create_task(self.answer())
             kwargs.setdefault("fallback", False)
             if isinstance(
@@ -359,6 +499,14 @@ class CallbackQuery(EventBuilder):
 
             This method will likely fail if `via_inline` is `True`.
             """
+            if self.is_ephemeral:
+                self._client.loop.create_task(self.answer())
+                return await self._client.delete_ephemeral_message(
+                    await self._ephemeral_peer(),
+                    await self.get_input_sender() or self.sender_id,
+                    self.query.msg_id,
+                )
+
             self._client.loop.create_task(self.answer())
             if isinstance(
                 self.query.msg_id, (types.InputBotInlineMessageID, types.InputBotInlineMessageID64)

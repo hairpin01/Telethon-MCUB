@@ -190,6 +190,27 @@ async def test_custom_policy_can_allow_strictly_blocked_request():
 
 
 @pytest.mark.asyncio
+async def test_blocked_request_reports_before_raising():
+    client = TelegramClient(None, 1, "1")
+    sender = _EchoSender()
+    seen = []
+
+    @client.on_blocked_request
+    async def _capture(violation):
+        seen.append(violation)
+
+    client.set_protection_mode("strict")
+
+    with pytest.raises(ScamModuleDetected):
+        await client._call(sender, DeleteAccountRequest(reason="x"))
+
+    assert sender.last_request is None
+    assert len(seen) == 1
+    assert seen[0].policy.mode == "strict"
+    assert seen[0].dangerous_request.__class__ is DeleteAccountRequest
+
+
+@pytest.mark.asyncio
 async def test_dry_run_reports_but_does_not_block():
     client = TelegramClient(None, 1, "1")
     sender = _EchoSender()

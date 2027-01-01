@@ -1,5 +1,13 @@
 # Telethon-MCUB Changelog
 
+## v1.44.10 (2027-01-01)
+
+- **Ephemeral callback replies**: added `CallbackQuery.Event.answer_ephemeral()` and `rich_answer_ephemeral()`.
+
+- **Buttons on ephemeral messages**: `events.CallbackQuery` now handles `UpdateEphemeralBotCallbackQuery`. For these `event.is_ephemeral` is set, and `respond`, `reply`, `edit`, `edit_rich` and `delete` work ephemerally.
+
+- **`send_ephemeral_message`**: added `query_id` and `rich_message`, and it now returns the sent `EphemeralMessage`. `edit_ephemeral_message` accepts `rich_message`.
+
 ## v1.44.9 (2026-12-17)
 
 - **Guest replies without requests**: `GuestMessage.Event.get_reply_message()` now takes the replied-to message of a query from `reference_messages`. Added `reply_text`, `reply_file` and `get_context()`.

@@ -165,7 +165,7 @@ class UserMethods:
         if flood_sleep_threshold is None:
             flood_sleep_threshold = self.flood_sleep_threshold
         request, requests, is_list_like_request = await self._normalize_request_payload(
-            request, validate_only=True, report_violations=False
+            request, validate_only=True
         )
         original_request = list(requests) if is_list_like_request else requests[0]
 
@@ -180,6 +180,7 @@ class UserMethods:
             current_request, _, _ = await self._normalize_request_payload(
                 current_request,
                 flood_sleep_threshold=context.flood_sleep_threshold,
+                report_violations=False,
             )
             context.request = current_request
 
