@@ -6,7 +6,7 @@
 
 - **Buttons on ephemeral messages**: `events.CallbackQuery` now handles `UpdateEphemeralBotCallbackQuery`. For these `event.is_ephemeral` is set, and `respond`, `reply`, `edit`, `edit_rich` and `delete` work ephemerally.
 
-- **`send_ephemeral_message`**: added `query_id` and `rich_message`, and it now returns the sent `EphemeralMessage`. `edit_ephemeral_message` accepts `rich_message`.
+- **`send_ephemeral_message`**: added `query_id` and `rich_message`, and it now returns the sent `EphemeralMessage`. `edit_ephemeral_message` accepts `rich_message`.\n\n- **`EphemeralMessage` methods**: `respond`, `reply`, `rich_respond`, `rich_reply`, `edit`, `rich_edit` and `delete`, both on the object and on `events.EphemeralMessage`. Added `send_rich_ephemeral_message`.\n\n- **Fixed**: `respond()` to an incoming ephemeral message now addresses its sender.
 
 ## v1.44.9 (2026-12-17)
 

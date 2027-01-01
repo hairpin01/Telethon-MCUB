@@ -214,6 +214,7 @@ class EphemeralMessage(EventBuilder):
 
         def _set_client(self, client: "TelegramClient"):
             super()._set_client(client)
+            self.message._finish_init(client)
             self.__dict__["_init"] = True
 
         # ------------------------------------------------------------------ #
@@ -280,11 +281,30 @@ class EphemeralMessage(EventBuilder):
             Returns:
                 The sent `~telethon.tl.custom.message.Message`.
             """
-            target_receiver = receiver if receiver is not None else self.message.receiver_id
+            target_receiver = receiver if receiver is not None else self.message._other_party()
             chat = await self.get_input_chat()
             return await self._client.send_ephemeral_message(
                 chat, target_receiver, text, **kwargs
             )
+
+        async def reply(self, text: str = "", **kwargs):
+            """Like `respond`, but as a reply to this message."""
+            kwargs["reply_to"] = types.InputReplyToEphemeralMessage(self.message.id)
+            return await self.respond(text, **kwargs)
+
+        async def rich_respond(self, html=None, **kwargs):
+            """Like `respond`, but with a rich message."""
+            return await self.message.rich_respond(html, **kwargs)
+
+        async def rich_reply(self, html=None, **kwargs):
+            """Like `reply`, but with a rich message."""
+            return await self.message.rich_reply(html, **kwargs)
+
+        async def rich_edit(self, html=None, **kwargs):
+            """Replaces the content of this message with a rich one."""
+            return await self.message.rich_edit(html, **kwargs)
+
+        edit_rich = rich_edit
 
         async def delete(self) -> bool:
             """

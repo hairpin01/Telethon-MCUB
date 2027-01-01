@@ -17,10 +17,11 @@ def make_event(update, client):
 def make_client(result):
     client = mock.AsyncMock()
     client.return_value = result
-    for name in ('send_ephemeral_message', 'edit_ephemeral_message', 'delete_ephemeral_message'):
+    for name in ('send_ephemeral_message', 'send_rich_ephemeral_message', 'edit_ephemeral_message', 'delete_ephemeral_message'):
         setattr(client, name, getattr(TelegramClient, name).__get__(client))
     client.get_input_entity = mock.AsyncMock(side_effect=lambda x: x)
     client._parse_message_text = mock.AsyncMock(side_effect=lambda t, m: (t, []))
+    client._rich_message_unsupported = TelegramClient._rich_message_unsupported
     client._build_input_rich_message = TelegramClient._build_input_rich_message
     client.build_reply_markup = mock.Mock(return_value=None)
     return client
@@ -77,3 +78,23 @@ def test_ephemeral_button_click():
     assert kinds.count('SendMessageRequest') == 1
     assert 'EditMessageRequest' in kinds and 'DeleteMessageRequest' in kinds
     assert isinstance(requests(client)[0].reply_to, types.InputReplyToEphemeralMessage)
+
+
+def test_sent_message_methods():
+    message, result = sent_result()
+    client = make_client(result)
+
+    async def run():
+        sent = await client.send_ephemeral_message(types.InputPeerChannel(1, 2), 3, 'hi')
+        await sent.edit('a')
+        await sent.rich_edit('<b>b</b>')
+        await sent.rich_reply('<b>c</b>')
+        await sent.delete()
+
+    message.out = True
+    asyncio.run(run())
+    sent = requests(client)
+    assert [type(r).__name__ for r in sent[1:]] == [
+        'EditMessageRequest', 'EditMessageRequest',
+        'SendMessageRequest', 'DeleteMessageRequest']
+    assert all(r.receiver_id == 3 for r in sent)

@@ -2,7 +2,7 @@ import re
 import struct
 
 from .common import EventBuilder, EventCommon, name_inner_event
-from .. import errors, utils
+from .. import utils
 from ..tl import types, functions
 from ..tl.custom.sendergetter import SenderGetter
 
@@ -204,6 +204,8 @@ class CallbackQuery(EventBuilder):
                 return self._message
 
             if self.is_ephemeral:
+                self.query.message._finish_init(
+                    self._client, await self._ephemeral_peer(), self._input_sender)
                 return self.query.message
 
             try:
@@ -328,53 +330,20 @@ class CallbackQuery(EventBuilder):
             finally:
                 await self.answer()
 
-        async def rich_answer_ephemeral(
-            self,
-            html=None,
-            *,
-            markdown=None,
-            rich_message=None,
-            rtl=None,
-            noautolink=None,
-            files=None,
-            fallback=True,
-            fallback_text=None,
-            **kwargs,
-        ):
+        async def rich_answer_ephemeral(self, html=None, **kwargs):
             """
-            Like `answer_ephemeral`, but with a rich message built from
-            ``html``, ``markdown`` or a ready ``rich_message``. If rich
-            messages are not supported and ``fallback`` is true, a normal
-            ephemeral message is sent instead.
+            Like `answer_ephemeral`, but with a rich message. Takes the
+            arguments of `client.send_rich_ephemeral_message
+            <telethon.client.messages.MessageMethods.send_rich_ephemeral_message>`.
             """
-            input_rich = self._client._build_input_rich_message(
-                rich_message=rich_message,
-                html=html,
-                markdown=markdown,
-                rtl=rtl,
-                noautolink=noautolink,
-                files=files,
-            )
-            # Not `answer_ephemeral`: the query must be answered only once
-            # the fallback (if any) has been sent.
-            send = self._client.send_ephemeral_message
             try:
-                peer = await self._ephemeral_peer()
-                receiver = await self.get_input_sender() or self.sender_id
-                try:
-                    return await send(
-                        peer, receiver, query_id=self.query.query_id,
-                        rich_message=input_rich, **kwargs)
-                except errors.BadRequestError as e:
-                    if not fallback or not self._client._rich_message_unsupported(e):
-                        raise
-                    text, mode = self._client._default_rich_fallback(
-                        html, markdown, "", rich_message)
-                    if fallback_text is not None:
-                        text, mode = fallback_text, ()
-                    kwargs.setdefault("parse_mode", mode)
-                    return await send(
-                        peer, receiver, text, query_id=self.query.query_id, **kwargs)
+                return await self._client.send_rich_ephemeral_message(
+                    await self._ephemeral_peer(),
+                    await self.get_input_sender() or self.sender_id,
+                    html,
+                    query_id=self.query.query_id,
+                    **kwargs,
+                )
             finally:
                 await self.answer()
 

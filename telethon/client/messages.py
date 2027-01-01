@@ -1436,8 +1436,43 @@ class MessageMethods:
 
         for update in getattr(result, "updates", None) or [getattr(result, "update", None)]:
             if isinstance(update, types.UpdateNewEphemeralMessage):
+                update.message._finish_init(self, entity, receiver)
                 return update.message
         return None
+
+    async def send_rich_ephemeral_message(
+        self: "TelegramClient",
+        peer: "hints.EntityLike",
+        receiver: "hints.EntityLike",
+        html: str = None,
+        *,
+        markdown: str = None,
+        rich_message: "types.TypeInputRichMessage" = None,
+        rtl: bool = None,
+        noautolink: bool = None,
+        files=None,
+        fallback: bool = True,
+        fallback_text: str = None,
+        **kwargs,
+    ) -> "typing.Optional[types.EphemeralMessage]":
+        """
+        `send_ephemeral_message` with a rich message. If rich messages are
+        not supported and ``fallback`` is true, sends a normal one instead.
+        """
+        input_rich = self._build_input_rich_message(
+            rich_message=rich_message, html=html, markdown=markdown,
+            rtl=rtl, noautolink=noautolink, files=files)
+        try:
+            return await self.send_ephemeral_message(
+                peer, receiver, rich_message=input_rich, **kwargs)
+        except errors.BadRequestError as error:
+            if not fallback or not self._rich_message_unsupported(error):
+                raise
+            text, mode = self._default_rich_fallback(html, markdown, "", rich_message)
+            if fallback_text is not None:
+                text, mode = fallback_text, ()
+            kwargs.setdefault("parse_mode", mode)
+            return await self.send_ephemeral_message(peer, receiver, text, **kwargs)
 
     async def edit_ephemeral_message(
         self: "TelegramClient",
